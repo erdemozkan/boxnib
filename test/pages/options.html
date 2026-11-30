@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Box &amp; Nib · options test</title>
+<style>
+  body { margin: 0; font: 14px system-ui, sans-serif }
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 8px }
+  .row > section { height: 240px; border: 1px solid #999; padding: 8px }
+</style>
+</head>
+<body>
+<div class="row">
+  <section id="a"><h2>A: dice only</h2></section>
+  <section id="b"><h2>B: no memory</h2></section>
+  <section id="c"><h2>C: no labels</h2></section>
+  <section id="d"><h2>D: no labels, no ×</h2></section>
+  <section id="e"><h2>E: custom mind</h2></section>
+  <section id="g"><h2>G: destroyed</h2></section>
+</div>
+<script src="../../dist/boxnib.min.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

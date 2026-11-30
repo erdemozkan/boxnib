@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Box &amp; Nib · in a container</title>
+<style>
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1b1c20; background: #f4f3ee }
+  main { max-width: 900px; margin: 0 auto; padding: 32px 20px 80px }
+  /* the robot lives inside this box: it walks along its floor and looks at what is in it.
+     It doesn't need position: relative; BoxNib sets that if the box is static. */
+  #stage { height: 360px; background: #fff; border: 1.5px solid #1b1c20; border-radius: 8px; overflow: hidden; padding: 20px 24px; margin: 24px 0 }
+  #stage h2 { margin: 0 0 8px }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap }
+  .chip { font: 600 12px/1 ui-monospace, Menlo, monospace; border: 1px dashed #888; border-radius: 3px; padding: 8px 11px }
+  .controls button { font: inherit; margin-right: 6px }
+</style>
+</head>
+<body>
+<main>
+  <h1>A robot in a box</h1>
+  <p>Pass <code>container</code> and the robot lives inside that element instead of the whole window.
+  Things outside the box (like this heading) are invisible to him.</p>
+
+  <section id="stage" aria-label="Robot stage">
+    <h2>The stage</h2>
+    <p>He walks along this box's floor. Try the buttons below the box.</p>
+    <div class="chips"><span class="chip">Getting started</span><span class="chip">How it works</span><span class="chip">Known limits</span></div>
+  </section>
+
+  <p class="controls">
+    <button type="button" data-do="say">Say hello</button>
+    <button type="button" data-do="jump">Jump</button>
+    <button type="button" data-do="hide">Hide</button>
+    <button type="button" data-do="show">Show</button>
+    <button type="button" data-do="stop">Remove</button>
+  </p>
+</main>
+<script src="../dist/boxnib.min.js"></script>
+<script>
+  const robot = BoxNib.create({ container: '#stage', skin: 'wire', id: 'W3', accent: '#e8590c', radius: 3, selectors: 'h2, .chip' });
+  document.querySelector('.controls').addEventListener('click', e => {
+    const what = e.target.dataset.do;
+    if (what === 'say') robot.say('Hello from inside the box.');
+    if (what === 'jump') robot.act({ act: 'jump' });
+    if (what === 'hide') robot.hide();
+    if (what === 'show') robot.show();
+    if (what === 'stop') robot.destroy();
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Box &amp; Nib · examples</title>
+</head>
+<body>
+<main>
+  <h1>Box &amp; Nib examples</h1>
+  <p>Serve the repository folder (for example <code>npx serve</code> or <code>python3 -m http.server</code>) and open these.
+  The ES module one needs a server; the others also work straight from the file.</p>
+  <ul>
+    <li><a href="minimal.html">Minimal</a>: an unstyled page, two script tags.</li>
+    <li><a href="styled.html">Styled</a>: a dark page with its own colours, lines and hostile global CSS.</li>
+    <li><a href="container.html">In a container</a>: the robot lives in one box, with buttons to drive it.</li>
+    <li><a href="csp.html">Strict CSP</a>: no inline script or style allowed; started from data- attributes.</li>
+    <li><a href="esm.html">ES module</a>: <code>import { BoxNib } from 'dist/boxnib.esm.min.js'</code>.</li>
+    <li><a href="lineup.html">The lineup</a>: all five skins, one lane each.</li>
+  </ul>
+</main>
+<script src="../dist/boxnib.min.js" data-boxnib data-skin="wire" data-id="IX"></script>
+</body>
+</html>

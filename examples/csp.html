@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The strictest sensible policy: scripts and styles only from this site, no inline anything,
+     no network access for scripts, and Trusted Types on. The robot still works: it is started by the
+     data- attributes on its own script tag, and its CSS is a constructed stylesheet in a shadow root. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Box &amp; Nib · strict CSP</title>
+<link rel="stylesheet" href="csp.css">
+</head>
+<body>
+<main>
+  <h1>Strict Content-Security-Policy</h1>
+  <p>This page allows scripts and styles only from its own origin, with no <code>'unsafe-inline'</code>,
+  no <code>'unsafe-eval'</code>, no network connections and Trusted Types required. There is no inline
+  script on the page at all: the robot starts from the attributes on its script tag.</p>
+  <pre><code>&lt;script src="boxnib.min.js" data-boxnib data-skin="doodle"
+        data-accent="#0e7a5a" data-mind="nibhd"&gt;&lt;/script&gt;</code></pre>
+  <h2>What it needs</h2>
+  <ul>
+    <li><code>script-src</code> that allows the file (here <code>'self'</code>; or your CDN).</li>
+    <li>Nothing for styles: constructed stylesheets are not blocked by <code>style-src</code>.</li>
+    <li>Nothing for WebGPU, and no <code>connect-src</code>: the weights are inside the script.</li>
+  </ul>
+  <h2>Results</h2>
+  <p>Open the developer console: there should be no CSP violations.</p>
+</main>
+<script src="../dist/boxnib.min.js" data-boxnib data-skin="doodle" data-id="CSP" data-accent="#0e7a5a" data-radius="4" data-mind="nibhd"></script>
+</body>
+</html>

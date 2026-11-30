@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Box &amp; Nib · minimal</title>
+</head>
+<body>
+<main>
+  <h1>A plain page</h1>
+  <p>This page has no styling at all. Box walks along the bottom of the window, looks at the headings,
+  the code, the table and the links, and says the odd thing. Click him to make him jump, or drag him.
+  Select some text and he will read along.</p>
+
+  <h2>How it works</h2>
+  <p>Two script tags: the library, and one line to start him.</p>
+  <pre><code>&lt;script src="boxnib.min.js"&gt;&lt;/script&gt;
+&lt;script&gt;BoxNib.start({ skin: 'box' })&lt;/script&gt;</code></pre>
+
+  <h2>Some things to look at</h2>
+  <table>
+    <tr><th>Skin</th><th>Moves</th></tr>
+    <tr><td>box</td><td>walks</td></tr>
+    <tr><td>pixel</td><td>rolls</td></tr>
+  </table>
+  <p><a href="styled.html">A styled page</a> · <a href="container.html">In a container</a> · <a href="csp.html">Strict CSP</a></p>
+
+  <h2>Questions</h2>
+  <p>Click the blue <b>mind</b> tag over his head to see what decides his moves.</p>
+</main>
+
+<script src="../dist/boxnib.min.js"></script>
+<script>BoxNib.start({ skin: 'box' })</script>
+</body>
+</html>
