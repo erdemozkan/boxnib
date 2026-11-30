@@ -16,11 +16,14 @@ your visitor's browser. Nothing is downloaded at run time, and nothing is sent a
 Put these two lines just before `</body>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/gh/erdemozkan/boxnib@v0.1.0/dist/boxnib.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/erdemozkan/boxnib@v0.1.1/dist/boxnib.min.js"
+        integrity="sha384-KgS2OOChVQakDIqQqGe7ZddqIzJ0pCJgt3CPi3jzlUXYDpJdw/3av0eFhMVbNOqj" crossorigin="anonymous"></script>
 <script>BoxNib.start()</script>
 ```
 
 That's it. Refresh the page and say hello.
+
+The `integrity` hash makes the browser refuse the file if it ever changes, so pin it together with the version.
 
 Rather host it yourself? Download [`dist/boxnib.min.js`](dist/boxnib.min.js) and point the `src` at your copy.
 It's one file of 108 KB (55 KB gzipped) with the brain inside.

@@ -139,6 +139,7 @@ async function makeGPU(L) {
   let lost = false; device.lost.then(() => { lost = true; });
   return {
     get ok() { return !lost; },
+    destroy() { lost = true; try { device.destroy(); } catch (e) { /* already gone */ } },
     async run(g, items) {
       const n = Math.min(items.length, MAXI);
       device.queue.writeBuffer(gIn, 0, Float32Array.from(g));
@@ -154,7 +155,10 @@ async function makeGPU(L) {
       enc.copyBufferToBuffer(h.a3, 0, readA, 0, OUT);
       if (n) enc.copyBufferToBuffer(h.i2, 0, readI, 0, n * 4);
       device.queue.submit([enc.finish()]);
-      await Promise.all([readA.mapAsync(GPUMapMode.READ), readI.mapAsync(GPUMapMode.READ)]);
+      try { await Promise.all([readA.mapAsync(GPUMapMode.READ), readI.mapAsync(GPUMapMode.READ)]); } catch (e) {
+        for (const b of [readA, readI]) try { if (b.mapState === 'mapped') b.unmap(); } catch (err) { /* nothing to undo */ }
+        throw e;
+      }
       const out = new Float32Array(readA.getMappedRange().slice(0, OUT)), scores = new Float32Array(readI.getMappedRange().slice(0, n * 4));
       readA.unmap(); readI.unmap();
       return { out, scores };
@@ -163,18 +167,26 @@ async function makeGPU(L) {
 }
 
 /* one shared network per page; robots take turns on the GPU */
-let L = null, gpu = null, gpuTried = null, queue = Promise.resolve(), useGPU = true, BRAIN = null;
-// the weights: BoxNib passes in the ones it ships with; window.BW_BRAIN still works for old pages
-export function setBrain(json) { BRAIN = json; L = null; gpu = null; gpuTried = null; }
+let L = null, gpu = null, gpuTried = null, queue = Promise.resolve(), useGPU = true, BRAIN = null, gen = 0;
+// a GPU set up for weights that have since been replaced is thrown away, never used
+function release() { gen++; if (gpu) gpu.destroy(); gpu = null; gpuTried = null; }
+// the weights: BoxNib passes in the ones it ships with; window.BW_BRAIN still works for old pages.
+// One set per page: every robot shares it.
+export function setBrain(json) { if (json === BRAIN) return; BRAIN = json; L = null; release(); }
 const brainJSON = () => BRAIN || (typeof window !== 'undefined' && window.BW_BRAIN) || null;
 function brain() { const j = brainJSON(); if (!L && j) L = loadBrain(j); return L; }
 function initGPU() {
-  if (!gpuTried) gpuTried = (useGPU ? makeGPU(brain()) : Promise.resolve(null)).then(g => { gpu = g; return g; }).catch(() => null);
+  if (!gpuTried) {
+    const mine = gen;
+    gpuTried = (useGPU ? makeGPU(brain()) : Promise.resolve(null))
+      .then(g => { if (mine !== gen) { if (g) g.destroy(); return null; } gpu = g; return g; }).catch(() => null);
+  }
   return gpuTried;
 }
 const where = () => (gpu && gpu.ok ? 'gpu' : 'cpu');
 function run(g, items) {
-  const p = queue.then(async () => (gpu && gpu.ok ? gpu.run(g, items).catch(() => cpu(brain(), g, items)) : cpu(brain(), g, items)));
+  // a GPU that fails once is dropped for good (the label then says cpu), and this answer comes from the CPU
+  const p = queue.then(async () => (gpu && gpu.ok ? gpu.run(g, items).catch(() => { if (gpu) { gpu.destroy(); gpu = null; } return cpu(brain(), g, items); }) : cpu(brain(), g, items)));
   queue = p.catch(() => {});
   return p;
 }
@@ -284,7 +296,7 @@ export function attach(bot, opts) {
   opts = opts || {};
   if (!bot || bot._nib || !brain()) return null;
   bot._nib = true;
-  if (opts.webgpu === false) useGPU = false;
+  if (opts.webgpu === false && useGPU) { useGPU = false; release(); }   // page-wide: the CPU for every robot
   const sig = bot.signal ? { signal: bot.signal } : {};
   const dice = bot.getMind(), net = makeMind(bot);
   const hd = opts.memory !== false ? NibHD.make(bot, makeMind) : null;
@@ -313,12 +325,14 @@ export function attach(bot, opts) {
   addEventListener('pointerdown', e => { if (pop && !(e.composedPath ? e.composedPath().includes(pop) : false)) close(); }, sig);
   addEventListener('keydown', e => { if (e.key === 'Escape') close(); }, sig);
   const minds = { hd, nib: net, dice }, names = { hd: 'Nib HD', nib: 'Nib' };
-  let mode = 'dice';
+  let mode = 'dice', shown = '';
+  const relabel = () => { if (mode === 'dice') return; const t = names[mode] + ' · ' + where(); if (t !== shown) { shown = t; bot.setMindLabel(t); } };
+  for (const m of [net, hd]) if (m) { const decide = m.decide; m.decide = async o => { const a = await decide.call(m, o); relabel(); return a; }; }
   const use = (k, save) => {
     if (!minds[k]) k = 'nib';
-    mode = k; bot.setMind(minds[k]);
+    mode = k; shown = ''; bot.setMind(minds[k]);
     if (save) store.set('mind', k);                                 // only the visitor's own choice is kept
-    if (k !== 'dice') { bot.setMindLabel(names[k]); initGPU().then(() => { if (mode === k) bot.setMindLabel(names[k] + ' · ' + where()); }); }
+    if (k !== 'dice') { bot.setMindLabel(names[k]); initGPU().then(() => { if (mode === k) relabel(); }); }
   };
   const about = () => `a tiny neural network (${params()} numbers, trained for this robot, running on your ${where() === 'gpu' ? 'graphics card with WebGPU' : 'processor'})`;
   const kept = () => (store.enabled ? 'Kept on this device only.' : 'Forgotten when you leave the page.');
@@ -340,9 +354,9 @@ export function attachAll(opts) { instances.forEach(b => b.ready.then(() => atta
 
 // Nib on its own (the old BWNet global)
 export const Nib = {
-  attach, attachAll, makeMind, setBrain, cfg, ACTS,
+  attach, attachAll, makeMind, setBrain, release, cfg, ACTS,
   get mode() { return where(); },
   get brain() { return brainJSON(); },
   _features: features, _cpu: (g, items) => cpu(brain(), g, items),
-  _gpu: async (g, items) => { const x = await initGPU(); return x ? x.run(g, items) : null; }
+  _gpu: async (g, items) => { const x = await initGPU(); if (!x) return null; const p = queue.then(() => x.run(g, items)); queue = p.catch(() => {}); return p; }
 };

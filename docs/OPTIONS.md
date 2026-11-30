@@ -45,11 +45,19 @@ Page hints: put `data-boxnib-ignore` on anything it should never look at (and ev
 | `memory` | `true` | `false` turns Nib HD off completely: nothing about the visitor is remembered |
 | `menu` | `true` | Clicking the mind tag opens a menu where the visitor can switch minds and press **Forget me**. `false` turns the menu off. With `mind: 'random'` and `menu: false`, Nib isn't attached at all |
 | `webgpu` | `true` | `false` keeps Nib on the processor. For a network this small the processor is just as quick; the GPU is there because it's fun |
-| `storage` | `true` | `false`: nothing is written to localStorage. Nib HD still learns, but forgets when the visitor leaves the page. Applies to the whole page |
+| `storage` | `true` | `false`: nothing is written to localStorage. Nib HD still learns, but forgets when the visitor leaves the page. Page-wide (see below) |
 | `storageKey` | `'boxnib'` | Prefix for the localStorage keys (`boxnib:memory`, `boxnib:mind`, `boxnib:hidden`) |
 | `brain` | built in | Your own weights from `training/train.py` (the parsed JSON) |
 
 The visitor's own choice in the menu wins over `mind` on their later visits, unless `storage` is `false` or `menu` is `false`.
+
+**Page-wide options.** `storage`, `storageKey`, `brain` and `webgpu: false` apply to every robot on the page,
+because the robots share one memory and one network. The last robot created sets them. Set them the same way
+on every robot (or only on the first). Wiping (the menu's **Forget me**, `BoxNib.forget()`) always clears
+what is stored, even with `storage: false`.
+
+**How long the memory lasts.** Nib HD's memory is dropped after 90 days without a visit. Its word vectors are
+salted with a random value made in each browser, so the stored taste can't be checked against a word list.
 
 ### Words
 
@@ -149,8 +157,10 @@ BoxNib.start({
 
 Box & Nib needs no `'unsafe-inline'`, no `'unsafe-eval'` and no `connect-src`:
 
-- **`script-src`** must allow the file (`'self'` if you host it, or `https://cdn.jsdelivr.net`). Start it
-  with `data-` attributes, or from your own script file, so you need no inline script.
+- **`script-src`** must allow the file: `'self'` if you host it (safest), or the exact CDN file, e.g.
+  `https://cdn.jsdelivr.net/gh/erdemozkan/boxnib@v0.1.1/dist/boxnib.min.js`. Don't allow all of
+  `https://cdn.jsdelivr.net`: that would let any file on that CDN run on your page. Start the robot with
+  `data-` attributes, or from your own script file, so you need no inline script.
 - **Styles:** none needed. The robot's CSS is a constructed stylesheet adopted by its own shadow root, which
   `style-src` doesn't block. In old browsers without constructed stylesheets it falls back to a `<style>`
   element. Pass your nonce as `nonce` for that case.

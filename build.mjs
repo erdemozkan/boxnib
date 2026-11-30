@@ -171,6 +171,16 @@ const files = {
 files['boxnib.min.js'] = minify(files['boxnib.js']);
 files['boxnib.esm.min.js'] = minify(files['boxnib.esm.js']);
 
+// the CDN snippets in the docs carry this version's tag and integrity hash
+const sri = 'sha384-' + createHash('sha384').update(files['boxnib.min.js']).digest('base64');
+const docs = {};
+for (const doc of ['README.md', 'docs/OPTIONS.md']) {
+  const before = readFileSync(join(ROOT, doc), 'utf8');
+  const after = before.replace(/(cdn\.jsdelivr\.net\/(?:gh\/[\w.-]+\/[\w.-]+|npm\/boxnib)@)v?\d+\.\d+\.\d+/g, (m, a) => a + (a.includes('/gh/') ? 'v' : '') + pkg.version)
+    .replace(/(boxnib\.min\.js"\s*\n?\s*integrity=")sha384-[^"]*"/g, `$1${sri}"`);
+  if (after !== before) docs[doc] = after;
+}
+
 const check = process.argv.includes('--check');
 if (!existsSync(DIST)) mkdirSync(DIST);
 let stale = false;
@@ -181,8 +191,9 @@ for (const [name, text] of Object.entries(files)) {
   const kb = n => (n / 1024).toFixed(1) + ' KB';
   console.log(`${relative(ROOT, path).padEnd(22)} ${kb(Buffer.byteLength(text)).padStart(9)}  gzip ${kb(gzipSync(text).length).padStart(8)}`);
 }
-if (check) { if (stale) { console.log('Run: node build.mjs'); process.exit(1); } console.log('dist/ is up to date.'); }
-else {
-  const sri = 'sha384-' + createHash('sha384').update(files['boxnib.min.js']).digest('base64');
-  console.log(`\nSubresource Integrity for dist/boxnib.min.js:\n  integrity="${sri}"`);
+for (const [doc, text] of Object.entries(docs)) {
+  if (check) { console.log(`out of date: ${doc} (CDN version or integrity)`); stale = true; }
+  else { writeFileSync(join(ROOT, doc), text); console.log(`updated the CDN snippet in ${doc}`); }
 }
+if (check) { if (stale) { console.log('Run: node build.mjs'); process.exit(1); } console.log('dist/ and the CDN snippets are up to date.'); }
+else console.log(`\nSubresource Integrity for dist/boxnib.min.js:\n  integrity="${sri}"`);

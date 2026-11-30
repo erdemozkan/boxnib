@@ -5,6 +5,37 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-30
+
+### Fixed
+- The robot could freeze mid-walk when the window or its container got narrower (for example, rotating a
+  phone). Walk targets now follow the width, and a walk ends after 20 seconds at most.
+- A mind that returned a move the body doesn't know (e.g. `{act: 'dance'}`) froze the robot. It now pauses
+  for a second and asks again.
+- The "landed" line after being dropped never played.
+- A robot that failed to start (missing container, error while setting up) stayed in `BoxNib.instances`, and
+  `BoxNib.Bot.hide()` and friends could pick it over a working one.
+- `data-container=""` and other empty `data-` attributes became `true`; they are now ignored (on/off
+  options still read an empty attribute as on).
+- Text selected inside `data-boxnib-ignore`, form fields or editable areas no longer reaches the memory.
+- "Forget me" now resets every robot's short-term memory, not just the one clicked.
+- One click no longer counts twice in the visitor's taste.
+- A GPU set up for replaced weights is discarded; a GPU that fails once is dropped (the label then says
+  `cpu`); a failed read no longer leaves a buffer mapped; `BoxNib.stop()` releases the GPU.
+- Stored memory with an unexpected shape is dropped cleanly instead of half-loaded.
+
+### Changed
+- Privacy: Nib HD's word vectors are salted per browser, so the stored taste can't be checked against a word
+  list, and a memory not touched for 90 days is dropped. Memories saved by 0.1.0 are discarded once.
+- Performance: the canvas redraws only the area the robot used, at 15 fps while it dozes and 30 fps when idle
+  with nobody around. Each frame reads layout once. The page is searched with an IntersectionObserver instead
+  of measuring every match on every move. Element text and the selection are read in short pieces. The memory
+  saves at most every 30 seconds and when the visitor leaves. Word caches are capped.
+- The README's CDN snippet carries the release's `integrity` hash; `node build.mjs` keeps it current.
+- The CSP advice recommends allowing the exact file, not all of `cdn.jsdelivr.net`.
+- `storage`, `storageKey`, `brain` and `webgpu: false` are documented as page-wide.
+- The test server only serves files inside the repository, checked after decoding.
+
 ## [0.1.0] - 2026-11-30
 
 First public release, packaged from the robot that lives on bristolwrites.com.

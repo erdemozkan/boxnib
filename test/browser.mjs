@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, extname, dirname, resolve } from 'node:path';
+import { join, extname, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,10 +16,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ---------- a static server for the repository ---------- */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
+// only files inside the repository: the path is checked after decoding, as a relative path
+const inside = p => { const r = relative(ROOT, p); return !r.startsWith('..') && !isAbsolute(r); };
 const server = http.createServer((req, res) => {
-  let path = join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
-  if (path.startsWith(ROOT) && existsSync(path) && statSync(path).isDirectory()) path = join(path, 'index.html');
-  if (!path.startsWith(ROOT) || !existsSync(path)) { res.writeHead(404); res.end(); return; }
+  let path;
+  try { path = join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname)); } catch (e) { res.writeHead(400); res.end(); return; }
+  if (inside(path) && existsSync(path) && statSync(path).isDirectory()) path = join(path, 'index.html');
+  if (!inside(path) || !existsSync(path)) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream', 'cache-control': 'no-store' });
   res.end(readFileSync(path));
 });
@@ -84,6 +87,7 @@ const X = `(() => window.BoxNib ? window.BoxNib.instances.map(b => b.observe() &
 // the menu: open it from the mind tag, read it, press "Forget me"
 const MENU = `(async () => {
   const r = document.querySelector('boxnib-robot').shadowRoot;
+  if (window.BoxNib) BoxNib.NibHD.flush();                       // memory saves every 30 s; write it now
   let before = null; try { before = Object.keys(localStorage).sort(); } catch (e) {}
   r.querySelector('.bwb-mind').click();
   const pop = r.querySelector('.bwm-pop'); if (!pop) return { pop: false };
@@ -150,7 +154,7 @@ const PAGES = [
   ['reduced-motion', '/examples/minimal.html', { reduced: true, secs: 8 }],
   ['options', '/test/pages/options.html', { custom: true }]
 ];
-const COUNT = { lineup: 5, options: 5 };
+const COUNT = { lineup: 5, options: 8 };
 mkdirSync(OUT, { recursive: true });
 let failed = 0;
 try {
@@ -174,7 +178,7 @@ try {
     if (res.adopted) fails.push('a stylesheet was adopted by the page itself');
     if (o.reduced && res.moved) fails.push('it walked although the visitor prefers reduced motion');
     if (o.custom) for (const [k, v] of Object.entries(res.custom)) if (v !== true) fails.push(`option check failed: ${k}`);
-    if (o.custom && Object.keys(res.custom).length < 10) fails.push('the options page did not report');
+    if (o.custom && Object.keys(res.custom).length < 13) fails.push('the options page did not report');
     if (o.menu) {
       const m = res.menu;
       if (!m.pop) fails.push('the mind menu did not open');
@@ -183,6 +187,7 @@ try {
         if (!m.closed) fails.push('the menu did not close');
         if (!/Forgotten/.test(m.said)) fails.push('it did not say it forgot');
         if (Array.isArray(m.after) && m.after.includes('boxnib:memory')) fails.push('the memory is still in localStorage after "Forget me"');
+        if (Array.isArray(m.before) && !m.before.includes('boxnib:memory')) fails.push('the memory was never saved, so "Forget me" was not really tested');
       }
     }
     const mind = [...new Set(res.robots.map(r => r.mind))].join(', ');

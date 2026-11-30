@@ -93,10 +93,17 @@ const STOP = new Set('the and for are its this that with from your you not but w
 const words = s => s.toLowerCase().replace(/(\d),(\d)/g, '$1$2').replace(/[^a-z0-9]+/g, ' ').split(' ')
   .filter(w => w.length > 2 && !STOP.has(w)).map(w => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
 const fnv = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
-const wordHV = new Map(), textHV = new Map();
-const hvOfWord = w => { let v = wordHV.get(w); if (!v) wordHV.set(w, v = randHV(fnv(w))); return v; };
+// Each browser gets its own random salt for the word vectors, kept with the memory. Without it, anyone who
+// could read the stored taste could test dictionary words against it with the public seeds.
+let salt = '';
+const newSalt = () => { try { return Array.from(crypto.getRandomValues(new Uint32Array(4)), x => x.toString(36)).join(''); } catch (e) { return Math.random().toString(36).slice(2) + Date.now().toString(36); } };
+// small caches with a cap, so an endless feed of new text can't grow them for ever
+const MAXC = 2000, wordHV = new Map(), textHV = new Map();
+const put = (m, k, v) => { if (m.size >= MAXC) m.delete(m.keys().next().value); m.set(k, v); return v; };
+const hvOfWord = w => wordHV.get(w) || put(wordHV, w, randHV(fnv(salt + w)));
 function hvOfText(t) {
-  if (!textHV.has(t)) { const ws = [...new Set(words(t))]; textHV.set(t, ws.length ? bundle(ws.map(hvOfWord)) : null); }
+  ensure();
+  if (!textHV.has(t)) { const ws = [...new Set(words(t))]; put(textHV, t, ws.length ? bundle(ws.map(hvOfWord)) : null); }
   return textHV.get(t);
 }
 
@@ -122,29 +129,56 @@ function recall(q) {                                             // similarity o
 /* ---------- keeping it on this device ---------- */
 const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = s => { const t = atob(s), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
-let saveT = 0;
+const DAYS = 90;                                                // a memory not touched for this long is dropped
+let saveT = 0, dirty = false, hooked = false;
+// at most one write every 30 s, plus one when the visitor leaves or switches tabs
 function save() {
-  clearTimeout(saveT);
-  saveT = setTimeout(() => {
+  dirty = true;
+  if (!hooked && typeof addEventListener === 'function') {
+    hooked = true;
+    addEventListener('pagehide', flush);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+  }
+  if (!saveT) saveT = setTimeout(flush, 30000);
+}
+function flush() {
+  clearTimeout(saveT); saveT = 0;
+  if (!dirty) return;
+  dirty = false;
+  {
     try {
       const keep = [], n = size(), start = mem.n > CAP ? mem.n % CAP : 0;
       for (let k = Math.max(0, n - 150); k < n; k++) { const e = mem.eps[(start + k) % CAP]; keep.push([b64(new Uint8Array(e.hv.buffer.slice(0))), e.a, e.r]); }
       const t = new Int8Array(N); for (let i = 0; i < N; i++) t[i] = Math.max(-127, Math.min(127, Math.round(mem.taste[i])));
-      store.set(KEY, JSON.stringify({ v: 1, eps: keep, taste: b64(new Uint8Array(t.buffer)), tasteN: mem.tasteN }));
+      store.set(KEY, JSON.stringify({ v: 2, at: Date.now(), salt, eps: keep, taste: b64(new Uint8Array(t.buffer)), tasteN: mem.tasteN }));
     } catch (e) { /* storage blocked or full: keep it for this visit only */ }
-  }, 800);
+  }
 }
 function load() {
+  salt = newSalt();
+  let s = null;
+  try { s = JSON.parse(store.get(KEY) || 'null'); } catch (e) { /* not JSON */ }
+  // older formats, other shapes and memories past their date are dropped, not half-read
+  if (!s || s.v !== 2 || typeof s.salt !== 'string' || !Array.isArray(s.eps) || !(Date.now() - s.at < DAYS * 864e5)) { if (s) store.remove(KEY); return; }
+  salt = s.salt;
+  for (const e of s.eps) {
+    try {
+      const u = unb64(e[0]), a = e[1], r = e[2];
+      if (u.length !== WORDS * 4 || !(a >= 0 && a < ACTS.length) || typeof r !== 'number') continue;
+      const slot = mem.n % CAP; mem.eps[slot] = { hv: new Uint32Array(u.buffer), a, r }; mem.n++;
+    } catch (err) { /* skip a bad entry */ }
+  }
   try {
-    const s = JSON.parse(store.get(KEY) || 'null'); if (!s || s.v !== 1) return;
-    for (const [h, a, r] of s.eps) { const u = unb64(h); if (u.length !== WORDS * 4) continue; const slot = mem.n % CAP; mem.eps[slot] = { hv: new Uint32Array(u.buffer), a, r }; mem.n++; }
-    const t = new Int8Array(unb64(s.taste).buffer); if (t.length === N) for (let i = 0; i < N; i++) mem.taste[i] = t[i];
-    mem.tasteN = s.tasteN || 0; if (mem.tasteN) mem.tasteHV = fromCounts(mem.taste);
-  } catch (e) { /* nothing usable stored */ }
+    const t = new Int8Array(unb64(s.taste).buffer);
+    if (t.length === N) { for (let i = 0; i < N; i++) mem.taste[i] = t[i]; mem.tasteN = +s.tasteN || 0; if (mem.tasteN) mem.tasteHV = fromCounts(mem.taste); }
+  } catch (e) { /* no usable taste */ }
 }
+const resets = new Set();                                       // each Nib HD mind's own short-term state
 function forget() {
   mem.eps = new Array(CAP); mem.n = 0; mem.taste = new Float32Array(N); mem.tasteN = 0; mem.tasteHV = null;
-  clearTimeout(saveT); store.remove(KEY); loaded = true;
+  clearTimeout(saveT); saveT = 0; dirty = false; store.remove(KEY); loaded = true;
+  salt = newSalt(); wordHV.clear(); textHV.clear();               // new word vectors: nothing old can be matched
+  for (const r of resets) r();
 }
 let loaded = false;                                             // read the saved memory the first time a robot needs it
 const ensure = () => { if (!loaded) { loaded = true; load(); } };
@@ -157,6 +191,7 @@ function make(bot, makeMind) {
   let pending = null, cur = null;
   const suggest = () => (bot.options && bot.options.lines && bot.options.lines.suggest) || LINES.suggest;
   const seen = new Set();
+  resets.add(() => { pending = null; seen.clear(); });
   function learn(o, vis) {
     const vz = o.visitor, near = !!(o.cursor && o.cursor.near);
     if (pending) {                                               // how did the visitor react to the last move?
@@ -174,7 +209,7 @@ function make(bot, makeMind) {
     }
     // what they read: the words of what they clicked and selected
     const take = (id, tag) => { const v = vis.find(v => v.id === id); if (!v) return; const k = tag + v.text; if (!seen.has(k)) { seen.add(k); addTaste(v.text, 2); } };
-    if (vz.clicked) take(vz.clicked.id, 'c' + Math.round(o.t - vz.clicked.ago) + ':');
+    if (vz.clicked) take(vz.clicked.id, 'c' + (vz.clicked.n != null ? vz.clicked.n : Math.round(o.t - vz.clicked.ago)) + ':');   // one click counts once
     if (vz.selected != null) take(vz.selected, 's:');
   }
   const mind = makeMind(bot, {
@@ -217,12 +252,12 @@ function make(bot, makeMind) {
     const n = size(), liked = mem.eps.slice(0, n).filter(e => e.r > 0).length;
     return n || mem.tasteN ? `So far it remembers ${n} moment${n === 1 ? '' : 's'} (${liked} you liked) and ${mem.tasteN} thing${mem.tasteN === 1 ? '' : 's'} you read.` : 'It has no memories of you yet.';
   };
-  mind.forget = () => { forget(); pending = null; seen.clear(); };
+  mind.forget = forget;
   return mind;
 }
 
 // the memory on its own (the old BWNibHD global)
 export const NibHD = {
-  make, mem, forget,
+  make, mem, forget, flush,
   _: { randHV, sim, ham, bundle, moment, hvOfText, words, LV, remember, addTaste, recall, N, NEAR }
 };

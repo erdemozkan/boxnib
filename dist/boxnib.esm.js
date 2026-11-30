@@ -1,4 +1,4 @@
-/*! Box & Nib v0.1.0 | MIT licence | https://github.com/erdemozkan/boxnib */
+/*! Box & Nib v0.1.1 | MIT licence | https://github.com/erdemozkan/boxnib */
 const __m = {};
 /* ---- src/util.js ---- */
 __m.util = (function () {
@@ -275,6 +275,8 @@ function make(opts) {
   let host, cv, ctx, layer, tags, stateTag, confTag, mindTag, closeBtn, thinkRow, bubble, lookTag, hit, showBtn, K, ro, io;
   let W = 0, Hh = 0, dpr = 1, S = 1, last = 0, T = 0, raf = 0, hidden = false, reduced = false, ox = 0, oy = 0;
   let mounted = false, dead = false, offscreen = false, showTags = false, readyResolve;
+  let drawn = null, clickN = 0, vio = null, ioReady = false, candAt = 0, selT = 0, lastLook = '';
+  const onscreen = new Set(), watched = new WeakSet();
   const ready = new Promise(r => { readyResolve = r; });
   // every listener goes through on(), so destroy() can take them all away at once
   const ac = typeof AbortController === 'function' ? new AbortController() : null;
@@ -291,7 +293,7 @@ function make(opts) {
   function mount() {
     if (mounted || dead || !document.body) return;
     box = O.container ? (typeof O.container === 'string' ? find(O.container) : O.container) : null;
-    if (O.container && !box) { console.warn('[BoxNib] container not found:', O.container); return; }
+    if (O.container && !box) { console.warn('[BoxNib] container not found:', O.container); destroy(); return; }
     scope = box || document;
     try { setup(); } catch (e) { console.warn('[BoxNib] the robot could not start:', e); destroy(); return; }
     mounted = true; api.el = layer; api.host = host;
@@ -364,8 +366,9 @@ function make(opts) {
     // a click or a selection interrupts a stroll or a rest, so the mind can react straight away
     const mine = e => (e.composedPath ? e.composedPath().includes(host) : e.target === host);
     const react = () => { if (st.cur && (st.cur.act === 'walk' || st.cur.act === 'idle')) finish(); };
-    on(document, 'click', e => { if (!mine(e)) { st.clicked = { el: e.target, at: performance.now() }; react(); } }, { capture: true });
-    on(document, 'selectionchange', () => { const s = getSelection(); if (s && !s.isCollapsed && s.anchorNode !== host) react(); });
+    on(document, 'click', e => { if (!mine(e)) { st.clicked = { el: e.target, at: performance.now(), n: ++clickN }; react(); } }, { capture: true });
+    // the selection is read once it settles, not on every decision (Ctrl+A on a long page is a lot of text)
+    on(document, 'selectionchange', () => { clearTimeout(selT); selT = setTimeout(readSelection, 150); });
     on(window, 'pointermove', e => {
       org(); const x = e.clientX - ox, y = e.clientY - oy; active();
       st.cursor = box && (x < 0 || y < 0 || x > W || y > Hh) ? null : { x, y };
@@ -387,11 +390,54 @@ function make(opts) {
     cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr);
     S = (O.size || (W < 600 ? 74 : 112)) / 120;   // the robot is drawn in a 120-unit-tall box
     layer.classList.toggle('bwb-sm', W < 600);
-    st.x = clamp(st.x, 40, Math.max(40, W - 40));
+    st.x = clamp(st.x, 30, Math.max(30, W - 30));
+    drawn = null;                                                   // a resized canvas is blank: draw it all
   }
   const ground = () => Hh - 10 - O.bottom;
   function org() { if (!box) return; const r = box.getBoundingClientRect(); ox = r.left + box.clientLeft; oy = r.top + box.clientTop; }
   function rect(el) { const r = el.getBoundingClientRect(); return { left: r.left - ox, top: r.top - oy, right: r.right - ox, bottom: r.bottom - oy, width: r.width, height: r.height }; }
+  // the first 60 or so characters of an element's text, without building the whole string of a big block
+  function textOf(el) {
+    const a = el.getAttribute('aria-label') || el.getAttribute('alt');
+    if (a) return a;
+    let t = '';
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (t.length < 120 && w.nextNode()) t += w.currentNode.nodeValue;
+    return t;
+  }
+  const ignored = el => !!el.closest('[data-boxnib-ignore]');
+  // what could be on screen: an IntersectionObserver keeps the set, so a page with thousands of links
+  // isn't measured on every decision. The page is searched again every few seconds for new things.
+  function candidates() {
+    const now = performance.now();
+    if (!vio && window.IntersectionObserver) vio = new IntersectionObserver(es => {
+      ioReady = true;
+      for (const e of es) { if (e.isIntersecting) onscreen.add(e.target); else onscreen.delete(e.target); }
+    });
+    let all = null;
+    if (!vio || !ioReady || now - candAt > 3000) {
+      candAt = now;
+      try { all = [...scope.querySelectorAll(O.selectors)]; } catch (e) { all = []; /* a bad selector: nothing to look at */ }
+      if (vio) for (const el of all) if (!watched.has(el)) { watched.add(el); vio.observe(el); }
+    }
+    if (vio && ioReady) {
+      const list = [];
+      for (const el of onscreen) { if (el.isConnected) list.push(el); else onscreen.delete(el); }
+      return list.sort((a, b) => (a.compareDocumentPosition(b) & 2 ? 1 : -1));   // page order
+    }
+    return all || [];
+  }
+  function readSelection() {
+    const s = document.getSelection ? document.getSelection() : null;
+    st.sel = null;
+    if (!s || s.isCollapsed || !s.anchorNode || s.anchorNode === host) return;
+    const node = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement, act = document.activeElement;
+    // nothing typed into a form, and nothing the site asked it to ignore
+    if (!node || ignored(node) || node.isContentEditable || (act && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA' || act.isContentEditable))) return;
+    const text = s.toString().slice(0, 400).replace(/\s+/g, ' ').trim();
+    if (text.length > 2) st.sel = { node, text };
+    if (st.cur && (st.cur.act === 'walk' || st.cur.act === 'idle')) finish();
+  }
   function kindOf(el) {
     let card = false;
     try { card = !!O.cards && el.matches(O.cards); } catch (e) { /* a bad selector: no cards */ }
@@ -408,13 +454,12 @@ function make(opts) {
   /* ---------- the mind loop ---------- */
   function observe() {
     org();
-    let els = []; try { els = [...scope.querySelectorAll(O.selectors)]; } catch (e) { /* a bad selector: nothing to look at */ }
-    els = els.filter(el => el !== host && !el.closest('[data-boxnib-ignore]'));
+    const els = candidates().filter(el => el !== host && !ignored(el));
     const vis = [];
     for (const el of els) {
       const r = rect(el);
       if (r.width < 30 || r.height < 12 || r.bottom < 30 || r.top > ground() - 130 * S || r.right < 0 || r.left > W) continue;
-      const text = (el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const text = textOf(el).replace(/\s+/g, ' ').trim().slice(0, 60);
       if (!text) continue;
       vis.push({ id: vis.length, kind: kindOf(el), text, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), el });
       if (vis.length >= 40) break;
@@ -423,9 +468,9 @@ function make(opts) {
     const now = performance.now();
     let clickedV = null, selV = null;
     if (st.clicked && now - st.clicked.at < 12000) clickedV = vis.find(v => v.el.contains(st.clicked.el) || st.clicked.el.contains(v.el)) || null;
-    const sel = document.getSelection ? document.getSelection() : null, selText = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, ' ').trim() : '';
-    if (selText.length > 2 && sel.anchorNode) {
-      const node = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+    if (st.sel && !st.sel.node.isConnected) st.sel = null;
+    if (st.sel) {
+      const node = st.sel.node, selText = st.sel.text;
       selV = (node && vis.find(v => v.el.contains(node))) || null;
       if (!selV && node && scope.contains(node) && node !== host) {          // selected plain text: something to look at too
         const blk = node.closest('p,li,blockquote,td,figcaption,h1,h2,h3,h4,pre') || node, r = rect(blk);
@@ -445,7 +490,7 @@ function make(opts) {
       visible: vis.map(({ el, ...v }) => v),
       history: st.history.slice(-5),
       visitor: { still: +((now - st.activeAt) / 1000).toFixed(1), onRobot,
-        clicked: clickedV ? { id: clickedV.id, ago: +((now - st.clicked.at) / 1000).toFixed(1) } : null, selected: selV ? selV.id : null }
+        clicked: clickedV ? { id: clickedV.id, ago: +((now - st.clicked.at) / 1000).toFixed(1), n: st.clicked.n } : null, selected: selV ? selV.id : null }
     };
   }
   const near = () => !!st.cursor && Math.hypot(st.cursor.x - st.x, st.cursor.y - (ground() - 60 * S)) < 170;
@@ -460,11 +505,13 @@ function make(opts) {
     if (!st.cur && !st.drag) begin(a && a.act ? a : { act: 'idle', ms: 1000 });
   }
 
+  const KNOWN = ['walk', 'look', 'say', 'wave', 'idle', 'jump', 'sleep'];
   function begin(a) {
     a = Object.assign({ t: 0 }, a);
+    if (!KNOWN.includes(a.act)) a = { act: 'idle', ms: 1000, t: 0, then: a.then };   // a move the body doesn't know: pause instead of freezing
     // with reduced motion it stays put, but keeps what its mind showed and what it meant to say next
     const still = ms => ({ act: 'idle', ms, t: 0, then: a.then, note: a.note, thoughts: a.thoughts, memo: a.memo });
-    if (a.act === 'walk') { a.x = clamp(+a.x || st.x, 40, W - 40); if (reduced) a = still(1500); }
+    if (a.act === 'walk') { a.x = clamp(+a.x || st.x, 40, Math.max(40, W - 40)); if (reduced) a = still(1500); }
     if (a.act === 'look') {
       const v = st.visible.find(v => v.id === a.id);
       if (!v) a = { act: 'idle', ms: 800, t: 0 }; else { st.lookEl = v.el; st.lookText = v.text; a.dur = 2.8; }
@@ -512,7 +559,8 @@ function make(opts) {
 
   /* ---------- dragging ---------- */
   function dragStart(e) {
-    e.preventDefault(); hit.setPointerCapture && hit.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    try { hit.setPointerCapture(e.pointerId); } catch (err) { /* a pointer the browser no longer tracks */ }
     org(); const x = e.clientX - ox, y = e.clientY - oy;
     st.drag = { sx: x, sy: y, ox: st.x - x, moved: false, px: x, t: performance.now() };
   }
@@ -532,7 +580,7 @@ function make(opts) {
   function dragEnd() {
     const d = st.drag; if (!d) return; st.drag = null;
     if (!d.moved) { poke(); return; }
-    label('falling');
+    st.falling = true; label('falling');
   }
 
   /* ---------- simulation ---------- */
@@ -551,8 +599,8 @@ function make(opts) {
     // locomotion
     if (st.drag) { /* position set by the pointer */ }
     else if (a && a.act === 'walk') {
-      const dx = a.x - st.x;
-      if (Math.abs(dx) < 3) { st.vx *= 0.5; finish(); }
+      const dx = clamp(a.x, 30, Math.max(30, W - 30)) - st.x;
+      if (Math.abs(dx) < 3 || a.t > 20) { st.vx *= 0.5; finish(); }
       else { st.f = Math.sign(dx); const want = Math.sign(dx) * Math.min(vmax, Math.abs(dx) * 2.2); st.vx += (want - st.vx) * Math.min(1, dt * 4); }
     } else st.vx *= Math.exp(-dt * 6);
     if (!st.drag) st.x = clamp(st.x + st.vx * dt, 30, W - 30);
@@ -563,7 +611,7 @@ function make(opts) {
       if (st.y <= 0) {
         st.sq = clamp(-st.vy / 500, 0.15, 1); st.y = 0; st.vy = 0;
         if (a && a.act === 'jump') finish();
-        else if (stateTag.textContent === 'falling') { label('idle'); say(pick(O.lines.landed)); }
+        else if (st.falling) { st.falling = false; label('idle'); say(pick(O.lines.landed)); }
       }
     }
     st.sq *= Math.exp(-dt * 9);
@@ -990,8 +1038,19 @@ function make(opts) {
   };
 
   function draw() {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, Hh);
     const g = ground(), bx = st.x, by = g - st.y;
+    // read every size first, then write: one layout per frame at most
+    const lr = st.lookEl ? rect(st.lookEl) : null;
+    if (st.lookEl && st.lookText !== lastLook) { lastLook = st.lookText; lookTag.firstChild.textContent = `looking at · ${st.lookText.slice(0, 32)}${st.lookText.length > 32 ? '…' : ''}`; }
+    const tw = showTags ? tags.offsetWidth : 0, th = showTags ? tags.offsetHeight : 0, lw = lr ? lookTag.offsetWidth : 0;
+    const talking = bubble.classList.contains('on'), bw = talking ? bubble.offsetWidth : 0, bh = talking ? bubble.offsetHeight : 0;
+    // clear only what the last frame drew, and remember what this one draws
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (drawn) ctx.clearRect(drawn[0], drawn[1], drawn[2] - drawn[0], drawn[3] - drawn[1]); else ctx.clearRect(0, 0, W, Hh);
+    const m = (K.half + 40) * S * 1.15;
+    let box4 = [bx - m, by + (K.top - 34) * S, bx + m, g + 6 + 4 * S];
+    if (lr) box4 = [Math.min(box4[0], lr.left - 3), Math.min(box4[1], lr.top - 3), Math.max(box4[2], lr.right + 3), Math.max(box4[3], lr.bottom + 3)];
+    drawn = [Math.max(0, Math.floor(box4[0])), Math.max(0, Math.floor(box4[1])), Math.min(W, Math.ceil(box4[2])), Math.min(Hh, Math.ceil(box4[3]))];
     // shadow
     ctx.beginPath(); ctx.ellipse(bx, g + 1, K.half * 0.8 * S * (1 - Math.min(0.6, st.y / 300)), 4 * S, 0, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.fill();
 
@@ -1020,26 +1079,23 @@ function make(opts) {
       ctx.fillStyle = O.ink; for (const [x, y] of [[L, Tp], [R, Tp], [L, B], [R, B]]) ctx.fillRect(x - 2, y - 2, 4, 4);
     }
     if (showTags) {
-      const tw = tags.offsetWidth, th = tags.offsetHeight;
       tags.style.transform = `translate(${Math.round(clamp(L, 4, W - tw - 4))}px,${Math.round(Math.max(4, Tp - th - 4))}px)`;
     }
     // what it looks at
-    if (st.lookEl) {
-      const r = rect(st.lookEl), c = 10;
+    if (lr) {
+      const r = lr, c = 10;
       ctx.strokeStyle = O.accent; ctx.lineWidth = 2;
       ctx.beginPath();
       for (const [x, y, sx, sy] of [[r.left, r.top, 1, 1], [r.right, r.top, -1, 1], [r.left, r.bottom, 1, -1], [r.right, r.bottom, -1, -1]]) { ctx.moveTo(x, y + sy * c); ctx.lineTo(x, y); ctx.lineTo(x + sx * c, y); }
       ctx.stroke();
       const ex = bx + st.fc * K.eye[0] * S, ey = by + K.eye[1] * S, tx = clamp(ex, r.left, r.right), ty = clamp(ey, r.top, r.bottom);
       ctx.setLineDash([3, 4]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(tx, ty); ctx.stroke(); ctx.setLineDash([]);
-      lookTag.firstChild.textContent = `looking at · ${st.lookText.slice(0, 32)}${st.lookText.length > 32 ? '…' : ''}`;
-      lookTag.style.transform = `translate(${Math.round(clamp(r.left, 4, W - lookTag.offsetWidth - 4))}px,${Math.round(Math.max(4, r.top - 20))}px)`;
+      lookTag.style.transform = `translate(${Math.round(clamp(r.left, 4, W - lw - 4))}px,${Math.round(Math.max(4, r.top - 20))}px)`;
       lookTag.classList.add('on');
     }
     // speech bubble above the head
-    if (bubble.classList.contains('on')) {
-      const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
-      const hxp = bx + st.fc * 6 * S, left = clamp(hxp - 26, 6, W - bw - 6), top = Math.max(6, Tp - bh - (showTags ? tags.offsetHeight + 14 : 12));
+    if (talking) {
+      const hxp = bx + st.fc * 6 * S, left = clamp(hxp - 26, 6, W - bw - 6), top = Math.max(6, Tp - bh - (showTags ? th + 14 : 12));
       bubble.style.transform = `translate(${Math.round(left)}px,${Math.round(top)}px)`;
       bubble.style.setProperty('--tail', `${clamp(hxp - left - 5, 10, bw - 20)}px`);
     }
@@ -1051,9 +1107,12 @@ function make(opts) {
   let failed = false;
   function frame(now) {
     if (hidden || dead) return;
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    // dozing: 15 frames a second; idle with nobody around for half a minute: 30. Otherwise every frame.
+    const quiet = !st.drag && !st.talk && st.y <= 0 && st.cur && (st.cur.act === 'sleep' ? 1000 / 15 : st.cur.act === 'idle' && now - st.activeAt > 30000 ? 1000 / 30 : 0);
+    if (quiet && now - last < quiet - 2) { raf = requestAnimationFrame(frame); return; }
+    let dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!document.hidden && !offscreen) {
-      try { update(dt); draw(); } catch (e) {                         // never spam the console: stop, say why once
+      try { while (dt > 1e-4) { const s = Math.min(dt, 1 / 50); update(s); dt -= s; } draw(); } catch (e) {                         // never spam the console: stop, say why once
         if (!failed) { failed = true; console.warn('[BoxNib] the robot stopped after an error:', e); }
         destroy(); return;
       }
@@ -1067,6 +1126,8 @@ function make(opts) {
     if (ac) ac.abort();
     if (ro) ro.disconnect();
     if (io) io.disconnect();
+    if (vio) vio.disconnect();
+    clearTimeout(selT);
     if (host) host.remove();
     const i = instances.indexOf(api); if (i >= 0) instances.splice(i, 1);
   }
@@ -1085,20 +1146,19 @@ function make(opts) {
     act(a) { if (!mounted || dead) return; if (st.cur && st.cur.act === 'look') { st.lookEl = null; lookTag.classList.remove('on'); } st.cur = null; observe(); begin(a); },
     hide() { if (mounted && !dead) setHidden(true, true); },      // only the visitor's own × is remembered
     show() { if (mounted && !dead) setHidden(false, true); },
-    destroy,
+    destroy, _mount: () => { if (canNow() || document.readyState !== 'loading') mount(); else document.addEventListener('DOMContentLoaded', mount, { once: true }); },
     debugAdvance(sec) { if (!mounted || dead) return; for (let i = 0; i < sec * 60; i++) update(1 / 60); draw(); }
   };
-  // start now if the page is ready for it, otherwise as soon as it is
+  // start now if the page is ready for it, otherwise as soon as it is (see create())
   const canNow = () => document.body && (!O.container || typeof O.container !== 'string' || find(O.container));
-  if (canNow() || document.readyState !== 'loading') mount();
-  else document.addEventListener('DOMContentLoaded', mount, { once: true });
   return api;
 }
 
 const instances = [];
-function create(opts) { const r = make(opts); instances.push(r); return r; }
+// listed first, then started: a robot that fails to start takes itself off the list
+function create(opts) { const r = make(opts); instances.push(r); r._mount(); return r; }
 function start(opts) { return create(Object.assign({}, opts, { container: null })); }
-const first = () => instances[0];
+const first = () => instances.find(b => b.mounted) || instances[0];
 
 // the robot engine on its own (the old BWBot global)
 const Bot = {
@@ -1210,10 +1270,17 @@ const STOP = new Set('the and for are its this that with from your you not but w
 const words = s => s.toLowerCase().replace(/(\d),(\d)/g, '$1$2').replace(/[^a-z0-9]+/g, ' ').split(' ')
   .filter(w => w.length > 2 && !STOP.has(w)).map(w => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
 const fnv = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
-const wordHV = new Map(), textHV = new Map();
-const hvOfWord = w => { let v = wordHV.get(w); if (!v) wordHV.set(w, v = randHV(fnv(w))); return v; };
+// Each browser gets its own random salt for the word vectors, kept with the memory. Without it, anyone who
+// could read the stored taste could test dictionary words against it with the public seeds.
+let salt = '';
+const newSalt = () => { try { return Array.from(crypto.getRandomValues(new Uint32Array(4)), x => x.toString(36)).join(''); } catch (e) { return Math.random().toString(36).slice(2) + Date.now().toString(36); } };
+// small caches with a cap, so an endless feed of new text can't grow them for ever
+const MAXC = 2000, wordHV = new Map(), textHV = new Map();
+const put = (m, k, v) => { if (m.size >= MAXC) m.delete(m.keys().next().value); m.set(k, v); return v; };
+const hvOfWord = w => wordHV.get(w) || put(wordHV, w, randHV(fnv(salt + w)));
 function hvOfText(t) {
-  if (!textHV.has(t)) { const ws = [...new Set(words(t))]; textHV.set(t, ws.length ? bundle(ws.map(hvOfWord)) : null); }
+  ensure();
+  if (!textHV.has(t)) { const ws = [...new Set(words(t))]; put(textHV, t, ws.length ? bundle(ws.map(hvOfWord)) : null); }
   return textHV.get(t);
 }
 
@@ -1239,29 +1306,56 @@ function recall(q) {                                             // similarity o
 /* ---------- keeping it on this device ---------- */
 const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = s => { const t = atob(s), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
-let saveT = 0;
+const DAYS = 90;                                                // a memory not touched for this long is dropped
+let saveT = 0, dirty = false, hooked = false;
+// at most one write every 30 s, plus one when the visitor leaves or switches tabs
 function save() {
-  clearTimeout(saveT);
-  saveT = setTimeout(() => {
+  dirty = true;
+  if (!hooked && typeof addEventListener === 'function') {
+    hooked = true;
+    addEventListener('pagehide', flush);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+  }
+  if (!saveT) saveT = setTimeout(flush, 30000);
+}
+function flush() {
+  clearTimeout(saveT); saveT = 0;
+  if (!dirty) return;
+  dirty = false;
+  {
     try {
       const keep = [], n = size(), start = mem.n > CAP ? mem.n % CAP : 0;
       for (let k = Math.max(0, n - 150); k < n; k++) { const e = mem.eps[(start + k) % CAP]; keep.push([b64(new Uint8Array(e.hv.buffer.slice(0))), e.a, e.r]); }
       const t = new Int8Array(N); for (let i = 0; i < N; i++) t[i] = Math.max(-127, Math.min(127, Math.round(mem.taste[i])));
-      store.set(KEY, JSON.stringify({ v: 1, eps: keep, taste: b64(new Uint8Array(t.buffer)), tasteN: mem.tasteN }));
+      store.set(KEY, JSON.stringify({ v: 2, at: Date.now(), salt, eps: keep, taste: b64(new Uint8Array(t.buffer)), tasteN: mem.tasteN }));
     } catch (e) { /* storage blocked or full: keep it for this visit only */ }
-  }, 800);
+  }
 }
 function load() {
+  salt = newSalt();
+  let s = null;
+  try { s = JSON.parse(store.get(KEY) || 'null'); } catch (e) { /* not JSON */ }
+  // older formats, other shapes and memories past their date are dropped, not half-read
+  if (!s || s.v !== 2 || typeof s.salt !== 'string' || !Array.isArray(s.eps) || !(Date.now() - s.at < DAYS * 864e5)) { if (s) store.remove(KEY); return; }
+  salt = s.salt;
+  for (const e of s.eps) {
+    try {
+      const u = unb64(e[0]), a = e[1], r = e[2];
+      if (u.length !== WORDS * 4 || !(a >= 0 && a < ACTS.length) || typeof r !== 'number') continue;
+      const slot = mem.n % CAP; mem.eps[slot] = { hv: new Uint32Array(u.buffer), a, r }; mem.n++;
+    } catch (err) { /* skip a bad entry */ }
+  }
   try {
-    const s = JSON.parse(store.get(KEY) || 'null'); if (!s || s.v !== 1) return;
-    for (const [h, a, r] of s.eps) { const u = unb64(h); if (u.length !== WORDS * 4) continue; const slot = mem.n % CAP; mem.eps[slot] = { hv: new Uint32Array(u.buffer), a, r }; mem.n++; }
-    const t = new Int8Array(unb64(s.taste).buffer); if (t.length === N) for (let i = 0; i < N; i++) mem.taste[i] = t[i];
-    mem.tasteN = s.tasteN || 0; if (mem.tasteN) mem.tasteHV = fromCounts(mem.taste);
-  } catch (e) { /* nothing usable stored */ }
+    const t = new Int8Array(unb64(s.taste).buffer);
+    if (t.length === N) { for (let i = 0; i < N; i++) mem.taste[i] = t[i]; mem.tasteN = +s.tasteN || 0; if (mem.tasteN) mem.tasteHV = fromCounts(mem.taste); }
+  } catch (e) { /* no usable taste */ }
 }
+const resets = new Set();                                       // each Nib HD mind's own short-term state
 function forget() {
   mem.eps = new Array(CAP); mem.n = 0; mem.taste = new Float32Array(N); mem.tasteN = 0; mem.tasteHV = null;
-  clearTimeout(saveT); store.remove(KEY); loaded = true;
+  clearTimeout(saveT); saveT = 0; dirty = false; store.remove(KEY); loaded = true;
+  salt = newSalt(); wordHV.clear(); textHV.clear();               // new word vectors: nothing old can be matched
+  for (const r of resets) r();
 }
 let loaded = false;                                             // read the saved memory the first time a robot needs it
 const ensure = () => { if (!loaded) { loaded = true; load(); } };
@@ -1274,6 +1368,7 @@ function make(bot, makeMind) {
   let pending = null, cur = null;
   const suggest = () => (bot.options && bot.options.lines && bot.options.lines.suggest) || LINES.suggest;
   const seen = new Set();
+  resets.add(() => { pending = null; seen.clear(); });
   function learn(o, vis) {
     const vz = o.visitor, near = !!(o.cursor && o.cursor.near);
     if (pending) {                                               // how did the visitor react to the last move?
@@ -1291,7 +1386,7 @@ function make(bot, makeMind) {
     }
     // what they read: the words of what they clicked and selected
     const take = (id, tag) => { const v = vis.find(v => v.id === id); if (!v) return; const k = tag + v.text; if (!seen.has(k)) { seen.add(k); addTaste(v.text, 2); } };
-    if (vz.clicked) take(vz.clicked.id, 'c' + Math.round(o.t - vz.clicked.ago) + ':');
+    if (vz.clicked) take(vz.clicked.id, 'c' + (vz.clicked.n != null ? vz.clicked.n : Math.round(o.t - vz.clicked.ago)) + ':');   // one click counts once
     if (vz.selected != null) take(vz.selected, 's:');
   }
   const mind = makeMind(bot, {
@@ -1334,13 +1429,13 @@ function make(bot, makeMind) {
     const n = size(), liked = mem.eps.slice(0, n).filter(e => e.r > 0).length;
     return n || mem.tasteN ? `So far it remembers ${n} moment${n === 1 ? '' : 's'} (${liked} you liked) and ${mem.tasteN} thing${mem.tasteN === 1 ? '' : 's'} you read.` : 'It has no memories of you yet.';
   };
-  mind.forget = () => { forget(); pending = null; seen.clear(); };
+  mind.forget = forget;
   return mind;
 }
 
 // the memory on its own (the old BWNibHD global)
 const NibHD = {
-  make, mem, forget,
+  make, mem, forget, flush,
   _: { randHV, sim, ham, bundle, moment, hvOfText, words, LV, remember, addTaste, recall, N, NEAR }
 };
 return { NibHD };
@@ -1490,6 +1585,7 @@ async function makeGPU(L) {
   let lost = false; device.lost.then(() => { lost = true; });
   return {
     get ok() { return !lost; },
+    destroy() { lost = true; try { device.destroy(); } catch (e) { /* already gone */ } },
     async run(g, items) {
       const n = Math.min(items.length, MAXI);
       device.queue.writeBuffer(gIn, 0, Float32Array.from(g));
@@ -1505,7 +1601,10 @@ async function makeGPU(L) {
       enc.copyBufferToBuffer(h.a3, 0, readA, 0, OUT);
       if (n) enc.copyBufferToBuffer(h.i2, 0, readI, 0, n * 4);
       device.queue.submit([enc.finish()]);
-      await Promise.all([readA.mapAsync(GPUMapMode.READ), readI.mapAsync(GPUMapMode.READ)]);
+      try { await Promise.all([readA.mapAsync(GPUMapMode.READ), readI.mapAsync(GPUMapMode.READ)]); } catch (e) {
+        for (const b of [readA, readI]) try { if (b.mapState === 'mapped') b.unmap(); } catch (err) { /* nothing to undo */ }
+        throw e;
+      }
       const out = new Float32Array(readA.getMappedRange().slice(0, OUT)), scores = new Float32Array(readI.getMappedRange().slice(0, n * 4));
       readA.unmap(); readI.unmap();
       return { out, scores };
@@ -1514,18 +1613,26 @@ async function makeGPU(L) {
 }
 
 /* one shared network per page; robots take turns on the GPU */
-let L = null, gpu = null, gpuTried = null, queue = Promise.resolve(), useGPU = true, BRAIN = null;
-// the weights: BoxNib passes in the ones it ships with; window.BW_BRAIN still works for old pages
-function setBrain(json) { BRAIN = json; L = null; gpu = null; gpuTried = null; }
+let L = null, gpu = null, gpuTried = null, queue = Promise.resolve(), useGPU = true, BRAIN = null, gen = 0;
+// a GPU set up for weights that have since been replaced is thrown away, never used
+function release() { gen++; if (gpu) gpu.destroy(); gpu = null; gpuTried = null; }
+// the weights: BoxNib passes in the ones it ships with; window.BW_BRAIN still works for old pages.
+// One set per page: every robot shares it.
+function setBrain(json) { if (json === BRAIN) return; BRAIN = json; L = null; release(); }
 const brainJSON = () => BRAIN || (typeof window !== 'undefined' && window.BW_BRAIN) || null;
 function brain() { const j = brainJSON(); if (!L && j) L = loadBrain(j); return L; }
 function initGPU() {
-  if (!gpuTried) gpuTried = (useGPU ? makeGPU(brain()) : Promise.resolve(null)).then(g => { gpu = g; return g; }).catch(() => null);
+  if (!gpuTried) {
+    const mine = gen;
+    gpuTried = (useGPU ? makeGPU(brain()) : Promise.resolve(null))
+      .then(g => { if (mine !== gen) { if (g) g.destroy(); return null; } gpu = g; return g; }).catch(() => null);
+  }
   return gpuTried;
 }
 const where = () => (gpu && gpu.ok ? 'gpu' : 'cpu');
 function run(g, items) {
-  const p = queue.then(async () => (gpu && gpu.ok ? gpu.run(g, items).catch(() => cpu(brain(), g, items)) : cpu(brain(), g, items)));
+  // a GPU that fails once is dropped for good (the label then says cpu), and this answer comes from the CPU
+  const p = queue.then(async () => (gpu && gpu.ok ? gpu.run(g, items).catch(() => { if (gpu) { gpu.destroy(); gpu = null; } return cpu(brain(), g, items); }) : cpu(brain(), g, items)));
   queue = p.catch(() => {});
   return p;
 }
@@ -1635,7 +1742,7 @@ function attach(bot, opts) {
   opts = opts || {};
   if (!bot || bot._nib || !brain()) return null;
   bot._nib = true;
-  if (opts.webgpu === false) useGPU = false;
+  if (opts.webgpu === false && useGPU) { useGPU = false; release(); }   // page-wide: the CPU for every robot
   const sig = bot.signal ? { signal: bot.signal } : {};
   const dice = bot.getMind(), net = makeMind(bot);
   const hd = opts.memory !== false ? NibHD.make(bot, makeMind) : null;
@@ -1664,12 +1771,14 @@ function attach(bot, opts) {
   addEventListener('pointerdown', e => { if (pop && !(e.composedPath ? e.composedPath().includes(pop) : false)) close(); }, sig);
   addEventListener('keydown', e => { if (e.key === 'Escape') close(); }, sig);
   const minds = { hd, nib: net, dice }, names = { hd: 'Nib HD', nib: 'Nib' };
-  let mode = 'dice';
+  let mode = 'dice', shown = '';
+  const relabel = () => { if (mode === 'dice') return; const t = names[mode] + ' · ' + where(); if (t !== shown) { shown = t; bot.setMindLabel(t); } };
+  for (const m of [net, hd]) if (m) { const decide = m.decide; m.decide = async o => { const a = await decide.call(m, o); relabel(); return a; }; }
   const use = (k, save) => {
     if (!minds[k]) k = 'nib';
-    mode = k; bot.setMind(minds[k]);
+    mode = k; shown = ''; bot.setMind(minds[k]);
     if (save) store.set('mind', k);                                 // only the visitor's own choice is kept
-    if (k !== 'dice') { bot.setMindLabel(names[k]); initGPU().then(() => { if (mode === k) bot.setMindLabel(names[k] + ' · ' + where()); }); }
+    if (k !== 'dice') { bot.setMindLabel(names[k]); initGPU().then(() => { if (mode === k) relabel(); }); }
   };
   const about = () => `a tiny neural network (${params()} numbers, trained for this robot, running on your ${where() === 'gpu' ? 'graphics card with WebGPU' : 'processor'})`;
   const kept = () => (store.enabled ? 'Kept on this device only.' : 'Forgotten when you leave the page.');
@@ -1691,11 +1800,11 @@ function attachAll(opts) { instances.forEach(b => b.ready.then(() => attach(b, o
 
 // Nib on its own (the old BWNet global)
 const Nib = {
-  attach, attachAll, makeMind, setBrain, cfg, ACTS,
+  attach, attachAll, makeMind, setBrain, release, cfg, ACTS,
   get mode() { return where(); },
   get brain() { return brainJSON(); },
   _features: features, _cpu: (g, items) => cpu(brain(), g, items),
-  _gpu: async (g, items) => { const x = await initGPU(); return x ? x.run(g, items) : null; }
+  _gpu: async (g, items) => { const x = await initGPU(); if (!x) return null; const p = queue.then(() => x.run(g, items)); queue = p.catch(() => {}); return p; }
 };
 return { setBrain, makeMind, attach, attachAll, Nib };
 })();
@@ -1722,7 +1831,7 @@ const { Bot, RandomMind, makeDice, DEFAULTS, instances, skins } = __m.bot;
 const { Nib, setBrain } = __m.nib;
 const { NibHD } = __m.nibhd;
 
-const version = '0.1.0';
+const version = '0.1.1';
 setBrain(BRAIN);
 
 // options that belong to the mind rather than the body
@@ -1745,14 +1854,17 @@ function start(opts) { return create(Object.assign({}, opts, { container: null }
 
 // <script src="boxnib.min.js" data-skin="wire" data-container="#hero"> starts a robot by itself.
 // Values: "true"/"false" become booleans, size/radius/bottom/z-index numbers, and JSON ({...} or [...])
-// is parsed, so data-lines='{"greet":["Hi!"]}' works too.
+// is parsed, so data-lines='{"greet":["Hi!"]}' works too. An empty attribute means true for the on/off
+// options (data-memory is the same as data-memory="true") and is ignored for the rest.
 const NUM = ['size', 'radius', 'bottom', 'zIndex'];
+const BOOL = ['annotate', 'closable', 'showButton', 'rememberHidden', 'announce', 'memory', 'menu', 'webgpu', 'storage', 'aboutDefaults'];
 function fromData(ds) {
   const o = {};
   for (const k in ds) {
     if (k === 'boxnib') continue;
     let v = ds[k];
-    if (v === 'true' || v === '') v = true;
+    if (v === '') { if (BOOL.includes(k)) o[k] = true; continue; }
+    if (v === 'true') v = true;
     else if (v === 'false') v = false;
     else if (NUM.includes(k) && isFinite(+v)) v = +v;
     else if (/^[[{]/.test(v)) { try { v = JSON.parse(v); } catch (e) { /* not JSON: keep the text */ } }
@@ -1773,7 +1885,7 @@ const BoxNib = {
   instances, skins, defaults: DEFAULTS, lines: LINES, about: ABOUT, brain: BRAIN,
   hide() { instances.forEach(b => b.hide()); },
   show() { instances.forEach(b => b.show()); },
-  stop() { instances.slice().forEach(b => b.destroy()); },
+  stop() { instances.slice().forEach(b => b.destroy()); Nib.release(); },   // also lets go of the GPU
   // wipe everything kept in this browser: the memory, the visitor's choice of mind, "hidden"
   forget() { NibHD.forget(); store.remove('mind'); store.remove('hidden'); },
   RandomMind, makeDice, Bot, Nib, NibHD

@@ -17,7 +17,7 @@ import { Bot, RandomMind, makeDice, DEFAULTS, instances, skins } from './bot.js'
 import { Nib, setBrain } from './nib.js';
 import { NibHD } from './nibhd.js';
 
-export const version = '0.1.0';
+export const version = '0.1.1';
 setBrain(BRAIN);
 
 // options that belong to the mind rather than the body
@@ -40,14 +40,17 @@ function start(opts) { return create(Object.assign({}, opts, { container: null }
 
 // <script src="boxnib.min.js" data-skin="wire" data-container="#hero"> starts a robot by itself.
 // Values: "true"/"false" become booleans, size/radius/bottom/z-index numbers, and JSON ({...} or [...])
-// is parsed, so data-lines='{"greet":["Hi!"]}' works too.
+// is parsed, so data-lines='{"greet":["Hi!"]}' works too. An empty attribute means true for the on/off
+// options (data-memory is the same as data-memory="true") and is ignored for the rest.
 const NUM = ['size', 'radius', 'bottom', 'zIndex'];
+const BOOL = ['annotate', 'closable', 'showButton', 'rememberHidden', 'announce', 'memory', 'menu', 'webgpu', 'storage', 'aboutDefaults'];
 function fromData(ds) {
   const o = {};
   for (const k in ds) {
     if (k === 'boxnib') continue;
     let v = ds[k];
-    if (v === 'true' || v === '') v = true;
+    if (v === '') { if (BOOL.includes(k)) o[k] = true; continue; }
+    if (v === 'true') v = true;
     else if (v === 'false') v = false;
     else if (NUM.includes(k) && isFinite(+v)) v = +v;
     else if (/^[[{]/.test(v)) { try { v = JSON.parse(v); } catch (e) { /* not JSON: keep the text */ } }
@@ -68,7 +71,7 @@ export const BoxNib = {
   instances, skins, defaults: DEFAULTS, lines: LINES, about: ABOUT, brain: BRAIN,
   hide() { instances.forEach(b => b.hide()); },
   show() { instances.forEach(b => b.show()); },
-  stop() { instances.slice().forEach(b => b.destroy()); },
+  stop() { instances.slice().forEach(b => b.destroy()); Nib.release(); },   // also lets go of the GPU
   // wipe everything kept in this browser: the memory, the visitor's choice of mind, "hidden"
   forget() { NibHD.forget(); store.remove('mind'); store.remove('hidden'); },
   RandomMind, makeDice, Bot, Nib, NibHD
