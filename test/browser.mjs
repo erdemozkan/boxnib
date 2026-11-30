@@ -87,7 +87,8 @@ const X = `(() => window.BoxNib ? window.BoxNib.instances.map(b => b.observe() &
 // the menu: open it from the mind tag, read it, press "Forget me"
 const MENU = `(async () => {
   const r = document.querySelector('boxnib-robot').shadowRoot;
-  if (window.BoxNib) BoxNib.NibHD.flush();                       // memory saves every 30 s; write it now
+  // make sure there is something to forget (a slow first minute can leave the memory empty), then save it now
+  if (window.BoxNib) { const H = BoxNib.NibHD._; H.remember(H.randHV(1), 0, 1); BoxNib.NibHD.flush(); }
   let before = null; try { before = Object.keys(localStorage).sort(); } catch (e) {}
   r.querySelector('.bwb-mind').click();
   const pop = r.querySelector('.bwm-pop'); if (!pop) return { pop: false };
