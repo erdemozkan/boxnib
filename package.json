@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Box, a small robot that strolls along the bottom of your web pages, and Nib, the 6,839-weight neural network that decides what he does. Runs in the visitor's browser on WebGPU or the CPU. No server, no tracking.",
   "license": "MIT",
-  "homepage": "https://github.com/OWNER/REPO",
+  "homepage": "https://github.com/erdemozkan/boxnib",
   "type": "module",
   "main": "dist/boxnib.js",
   "module": "dist/boxnib.esm.js",

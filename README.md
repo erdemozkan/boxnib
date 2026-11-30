@@ -16,7 +16,7 @@ your visitor's browser. Nothing is downloaded at run time, and nothing is sent a
 Put these two lines just before `</body>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/gh/OWNER/REPO@v0.1.0/dist/boxnib.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/erdemozkan/boxnib@v0.1.0/dist/boxnib.min.js"></script>
 <script>BoxNib.start()</script>
 ```
 

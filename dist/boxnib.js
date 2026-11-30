@@ -1,4 +1,4 @@
-/*! Box & Nib v0.1.0 | MIT licence | https://github.com/OWNER/REPO */
+/*! Box & Nib v0.1.0 | MIT licence | https://github.com/erdemozkan/boxnib */
 (function () {
 const __m = {};
 /* ---- src/util.js ---- */
