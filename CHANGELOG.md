@@ -23,6 +23,7 @@ and the project uses [semantic versioning](https://semver.org/).
 - A GPU set up for replaced weights is discarded; a GPU that fails once is dropped (the label then says
   `cpu`); a failed read no longer leaves a buffer mapped; `BoxNib.stop()` releases the GPU.
 - Stored memory with an unexpected shape is dropped cleanly instead of half-loaded.
+- Text from separate blocks no longer runs together ("ProjectsThings I built" is now "Projects Things I built").
 
 ### Changed
 - Privacy: Nib HD's word vectors are salted per browser, so the stored taste can't be checked against a word

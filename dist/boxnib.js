@@ -401,11 +401,17 @@ function make(opts) {
   function textOf(el) {
     const a = el.getAttribute('aria-label') || el.getAttribute('alt');
     if (a) return a;
-    let t = '';
+    let t = '', prev = null;
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    while (t.length < 120 && w.nextNode()) t += w.currentNode.nodeValue;
+    while (t.length < 120 && w.nextNode()) {
+      const par = w.currentNode.parentElement;
+      // a space between blocks ("Projects" + "Things I built"), none inside a word split by <b> or <a>
+      if (prev && par !== prev && !(INLINE.test(par.tagName) && INLINE.test(prev.tagName))) t += ' ';
+      t += w.currentNode.nodeValue; prev = par;
+    }
     return t;
   }
+  const INLINE = /^(A|ABBR|B|BDI|BDO|CITE|CODE|DATA|DFN|EM|I|KBD|MARK|Q|S|SAMP|SMALL|SPAN|STRONG|SUB|SUP|TIME|U|VAR)$/;
   const ignored = el => !!el.closest('[data-boxnib-ignore]');
   // what could be on screen: an IntersectionObserver keeps the set, so a page with thousands of links
   // isn't measured on every decision. The page is searched again every few seconds for new things.
