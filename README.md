@@ -2,12 +2,16 @@
 
 A little robot for your website, with a brain of his own.
 
+![Box walking, reading a heading, waving, getting picked up and dozing off](docs/box.gif)
+
 **Box** walks along the bottom of your page. He looks at your headings, reads along when someone selects
 text, waves when the cursor comes close, jumps when you click him, and nods off when your visitor goes quiet
 to read.
 
 **Nib** is the brain that decides all that. It's a tiny neural network of 6,839 numbers, and it runs right in
 your visitor's browser. Nothing is downloaded at run time, and nothing is sent anywhere.
+
+He comes in five bodies, all driven by the same brain:
 
 ![Five robots, one brain](docs/lineup.png)
 
